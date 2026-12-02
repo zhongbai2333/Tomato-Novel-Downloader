@@ -80,7 +80,7 @@ impl EpubGenerator {
         } else {
             "text-indent:0;".to_string()
         };
-        let css = format!(
+        let mut css = format!(
             "body {{ font-family: serif; color:#000 !important; line-height:1.5; }}
              p {{ color:#000 !important; {} margin:0 0 .8em 0; line-height:1.5; }}
              p.no-indent {{ text-indent:0; }}
@@ -103,6 +103,17 @@ impl EpubGenerator {
              li.seg-item:last-child {{ border-bottom:none; }}",
             indent_rule
         );
+        if cfg.enable_segment_comments && cfg.segment_comments_popup {
+            css.push_str(
+                "\n.seg-popup-count { display:inline-block; padding:0 .32em; margin-left:.25em; \
+                 border:1px solid #767676; border-radius:.35em; color:#767676 !important; \
+                 font-size:.75em; line-height:1.15; text-indent:0; text-decoration:none; white-space:nowrap; }\n\
+                 .seg-footnote { text-indent:0; overflow-wrap:anywhere; }\n\
+                 .seg-footnote ol { margin:0; padding-left:1.4em; }\n\
+                 .seg-footnote p { color:inherit !important; text-indent:0; margin:0 0 .3em; }\n\
+                 .seg-footnote .seg-meta { color:inherit; opacity:.8; text-align:left; }",
+            );
+        }
 
         Ok(Self {
             book,

@@ -548,6 +548,8 @@ const FULL_CONFIG_SCHEMA = [
     title: '段评',
     fields: [
       { key: 'enable_segment_comments', label: '启用段评', type: 'bool' },
+      { key: 'segment_comments_popup', label: '段评弹窗', type: 'bool' },
+      { key: 'segment_comments_sort_by_likes', label: '高赞评论优先', type: 'bool' },
       { key: 'segment_comments_top_n', label: '每段评论数上限', type: 'number', parse: 'int', min: '1' },
       { key: 'segment_comments_workers', label: '段评并发线程数', type: 'number', parse: 'int', min: '1' },
     ]

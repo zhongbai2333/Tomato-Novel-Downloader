@@ -112,6 +112,10 @@ pub struct Config {
     // 段评配置
     #[serde(default = "default_false")]
     pub enable_segment_comments: bool,
+    #[serde(default)]
+    pub segment_comments_popup: bool,
+    #[serde(default)]
+    pub segment_comments_sort_by_likes: bool,
     #[serde(default = "default_segment_comments_top_n")]
     pub segment_comments_top_n: usize,
     #[serde(default = "default_segment_comments_workers")]
@@ -200,6 +204,8 @@ impl Default for Config {
             use_official_api: default_true(),
             api_endpoints: Vec::new(),
             enable_segment_comments: default_false(),
+            segment_comments_popup: false,
+            segment_comments_sort_by_likes: false,
             segment_comments_top_n: default_segment_comments_top_n(),
             segment_comments_workers: default_segment_comments_workers(),
             download_comment_images: default_true(),
@@ -230,7 +236,7 @@ impl ConfigSpec for Config {
     const FILE_NAME: &'static str = "config.yml";
 
     fn fields() -> &'static [FieldMeta] {
-        static FIELDS: [FieldMeta; 44] = [
+        static FIELDS: [FieldMeta; 46] = [
             FieldMeta {
                 name: "old_cli",
                 description: "是否使用老版本命令行界面",
@@ -334,6 +340,14 @@ impl ConfigSpec for Config {
             FieldMeta {
                 name: "enable_segment_comments",
                 description: "是否下载段评（段落评论）",
+            },
+            FieldMeta {
+                name: "segment_comments_popup",
+                description: "将段评写入 EPUB 脚注，Apple Books 支持点击段末数字弹出查看",
+            },
+            FieldMeta {
+                name: "segment_comments_sort_by_likes",
+                description: "将每段已下载的评论按点赞数从高到低排列",
             },
             FieldMeta {
                 name: "segment_comments_top_n",

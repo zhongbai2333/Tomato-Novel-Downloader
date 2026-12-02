@@ -152,12 +152,35 @@ pub fn inject_segment_links(
     comments_file: &str,
     seg_counts: &serde_json::Map<String, serde_json::Value>,
 ) -> String {
+    let comments_file = html_escape_attr(comments_file);
+    inject_paragraph_links(content_html, |idx| {
+        let count = segment_comment_count(seg_counts, idx)?;
+        Some(format!(
+            " <a class=\"seg-count\" href=\"{comments_file}#para-{idx}\" title=\"查看本段评论\">({count})</a>"
+        ))
+    })
+}
+
+pub(super) fn segment_comment_count(
+    seg_counts: &serde_json::Map<String, serde_json::Value>,
+    index: usize,
+) -> Option<u64> {
+    seg_counts
+        .get(&index.to_string())?
+        .as_u64()
+        .filter(|count| *count > 0)
+}
+
+pub(super) fn inject_paragraph_links(
+    content_html: &str,
+    mut link_for: impl FnMut(usize) -> Option<String>,
+) -> String {
     // Mirror Python logic in `segment_utils.py`:
     // - iterate <p> in-order with a monotonically increasing idx
     // - SKIP non-content paragraphs (picture wrappers, volume titles, etc.) to match API counting
     // - SKIP headings (EpubGenerator already injects <h1> for chapter title)
     // - if cnt>0 and <p> has no id=, add id="p-{idx}" while preserving other attrs
-    // - append a badge link to the segment comment page
+    // - append the link for this paragraph, if present
 
     let mut out = String::new();
     let mut last_end = 0usize;
@@ -190,22 +213,12 @@ pub fn inject_segment_links(
             continue;
         }
 
-        let cnt = seg_counts
-            .get(&content_idx.to_string())
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0);
-
-        if cnt > 0 {
+        if let Some(link) = link_for(content_idx) {
             if !id_attr_regex().is_match(&open_tag) && open_tag.ends_with('>') {
                 open_tag.pop();
                 open_tag.push_str(&format!(" id=\"p-{}\">", content_idx));
             }
-            inner.push_str(&format!(
-                " <a class=\"seg-count\" href=\"{}#para-{}\" title=\"查看本段评论\">({})</a>",
-                html_escape_attr(comments_file),
-                content_idx,
-                cnt
-            ));
+            inner.push_str(&link);
         }
 
         out.push_str(&open_tag);

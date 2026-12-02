@@ -45,6 +45,8 @@ enum ConfigField {
     UseOfficialApi,
     ApiEndpoints,
     EnableSegmentComments,
+    SegmentCommentsPopup,
+    SegmentCommentsSortByLikes,
     SegmentCommentsTopN,
     SegmentCommentsWorkers,
     DownloadCommentImages,
@@ -175,6 +177,16 @@ pub(super) fn show_config_menu(config: &mut Config) -> Result<()> {
         ConfigOption {
             name: "是否下载段评",
             field: ConfigField::EnableSegmentComments,
+            ty: ConfigValueType::Bool,
+        },
+        ConfigOption {
+            name: "段评弹窗",
+            field: ConfigField::SegmentCommentsPopup,
+            ty: ConfigValueType::Bool,
+        },
+        ConfigOption {
+            name: "高赞评论优先",
+            field: ConfigField::SegmentCommentsSortByLikes,
             ty: ConfigValueType::Bool,
         },
         ConfigOption {
@@ -352,6 +364,10 @@ fn config_value_display(config: &Config, field: ConfigField) -> String {
         ConfigField::UseOfficialApi => config.use_official_api.to_string(),
         ConfigField::ApiEndpoints => config.api_endpoints.join(","),
         ConfigField::EnableSegmentComments => config.enable_segment_comments.to_string(),
+        ConfigField::SegmentCommentsPopup => config.segment_comments_popup.to_string(),
+        ConfigField::SegmentCommentsSortByLikes => {
+            config.segment_comments_sort_by_likes.to_string()
+        }
         ConfigField::SegmentCommentsTopN => config.segment_comments_top_n.to_string(),
         ConfigField::SegmentCommentsWorkers => config.segment_comments_workers.to_string(),
         ConfigField::DownloadCommentImages => config.download_comment_images.to_string(),
@@ -423,6 +439,8 @@ fn set_bool(config: &mut Config, field: ConfigField, v: bool) -> Result<()> {
             }
             config.enable_segment_comments = v;
         }
+        ConfigField::SegmentCommentsPopup => config.segment_comments_popup = v,
+        ConfigField::SegmentCommentsSortByLikes => config.segment_comments_sort_by_likes = v,
         ConfigField::DownloadCommentImages => config.download_comment_images = v,
         ConfigField::DownloadCommentAvatars => config.download_comment_avatars = v,
         ConfigField::ForceConvertImagesToJpeg => config.force_convert_images_to_jpeg = v,

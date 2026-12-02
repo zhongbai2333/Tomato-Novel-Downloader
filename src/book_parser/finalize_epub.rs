@@ -32,11 +32,13 @@ use super::html_utils::{
 use super::image_utils::{ensure_cached_image, sha1_hex};
 #[cfg(feature = "official-api")]
 use super::segment_shared::{extract_item_version_map, extract_para_counts_from_stats};
+#[cfg(feature = "official-api")]
 use super::segment_utils;
 
 #[cfg(feature = "official-api")]
 use super::segment_comments::{
-    load_segment_comments_cache, prefetch_comment_media, render_segment_comment_page,
+    load_segment_comments_cache, prefetch_comment_media, render_segment_comment_footnotes,
+    render_segment_comment_page,
 };
 
 #[cfg(feature = "official-api")]
@@ -177,7 +179,6 @@ pub(super) fn finalize_epub(
             "skipping single volume with default name"
         );
     }
-    let volume_count = volume_order.len();
     let mut volume_file_by_title: HashMap<String, String> = HashMap::new();
     if !skip_volume_pages {
         for (i, t) in volume_order.iter().enumerate() {
@@ -241,13 +242,15 @@ pub(super) fn finalize_epub(
         chapter_id: String,
         title: String,
         raw_xhtml: String,
+        #[cfg(feature = "official-api")]
         seg_counts: serde_json::Map<String, Value>,
         #[cfg(feature = "official-api")]
         per_para: Vec<(i32, tomato_novel_official_api::ReviewResponse)>,
     }
 
     let chapter_count = chapters.len();
-    let base_comment_aux_index = 1 + volume_count + chapter_count;
+    #[cfg(feature = "official-api")]
+    let base_comment_aux_index = 1 + volume_order.len() + chapter_count;
     let mut builds: Vec<ChapterBuild> = Vec::with_capacity(chapter_count);
 
     for (ch_idx, ch) in chapters.iter().enumerate() {
@@ -274,6 +277,7 @@ pub(super) fn finalize_epub(
         )
         .unwrap_or_else(|_| content_html.to_string());
 
+        #[cfg(feature = "official-api")]
         let mut seg_counts = serde_json::Map::new();
         #[cfg(feature = "official-api")]
         let mut per_para: Vec<(i32, tomato_novel_official_api::ReviewResponse)> = Vec::new();
@@ -721,6 +725,7 @@ pub(super) fn finalize_epub(
             chapter_id: chapter_id.to_string(),
             title: title.to_string(),
             raw_xhtml: rewritten,
+            #[cfg(feature = "official-api")]
             seg_counts,
             #[cfg(feature = "official-api")]
             per_para,
@@ -732,13 +737,7 @@ pub(super) fn finalize_epub(
     // ── 段评页生成 + 正文组装 ───────────────────────────────────
 
     #[cfg(feature = "official-api")]
-    let mut comment_page_for_chapter: HashMap<String, String> = HashMap::new();
-    #[cfg(not(feature = "official-api"))]
-    let comment_page_for_chapter: HashMap<String, String> = HashMap::new();
-    #[cfg(feature = "official-api")]
     let mut comment_pages: Vec<(String, String)> = Vec::new();
-    #[cfg(feature = "official-api")]
-    let mut comment_page_index = 0usize;
 
     // #263: 在正文中增加可见目录页（table-of-contents.html），
     // 并放入 spine 前部，便于在不依赖阅读器侧边栏时快速跳转章节。
@@ -764,39 +763,6 @@ pub(super) fn finalize_epub(
         true,
     );
 
-    #[cfg(feature = "official-api")]
-    for (idx, b) in builds.iter().enumerate() {
-        let chapter_file = format!("chapter_{:05}.xhtml", 1 + idx);
-
-        if !b.per_para.is_empty() {
-            prefetch_comment_media(&manager.config, &b.per_para, &images_dir);
-
-            let comment_file = format!(
-                "aux_{:05}.xhtml",
-                base_comment_aux_index + comment_page_index
-            );
-            comment_page_for_chapter.insert(b.chapter_id.clone(), comment_file.clone());
-
-            let page_title = format!("{} - 段评", b.title);
-            let page_html = render_segment_comment_page(
-                &b.title,
-                &chapter_file,
-                &b.raw_xhtml,
-                &b.per_para,
-                &manager.config,
-                &mut resources_added,
-                &images_dir,
-                &mut epub_gen,
-            )?;
-            comment_pages.push((page_title, page_html));
-            comment_page_index += 1;
-
-            if let Some(r) = reporter.as_deref_mut() {
-                r.inc_comment_saved();
-            }
-        }
-    }
-
     // 按序插入分卷标题页和正文章节
     let mut inserted_volumes: HashSet<String> = HashSet::new();
     for (idx, b) in builds.iter().enumerate() {
@@ -819,21 +785,50 @@ pub(super) fn finalize_epub(
             }
         }
 
-        let comment_file = comment_page_for_chapter
-            .get(&b.chapter_id)
-            .map(|s| s.as_str())
-            .unwrap_or("");
-
-        let chapter_out = if !comment_file.is_empty() {
-            segment_utils::inject_segment_links(&b.raw_xhtml, comment_file, &b.seg_counts)
-        } else {
+        let chapter_file = format!("chapter_{:05}.xhtml", 1 + idx);
+        #[cfg(feature = "official-api")]
+        let chapter_out = if b.per_para.is_empty() {
             clean_epub_body(&b.raw_xhtml)
+        } else {
+            prefetch_comment_media(&manager.config, &b.per_para, &images_dir);
+            let body = if manager.config.segment_comments_popup {
+                render_segment_comment_footnotes(
+                    &chapter_file,
+                    &b.raw_xhtml,
+                    &b.seg_counts,
+                    &b.per_para,
+                    &manager.config,
+                    &mut resources_added,
+                    &images_dir,
+                    &mut epub_gen,
+                )
+            } else {
+                let comment_file = format!(
+                    "aux_{:05}.xhtml",
+                    base_comment_aux_index + comment_pages.len()
+                );
+                let page_title = format!("{} - 段评", b.title);
+                let page_html = render_segment_comment_page(
+                    &b.title,
+                    &chapter_file,
+                    &b.raw_xhtml,
+                    &b.per_para,
+                    &manager.config,
+                    &mut resources_added,
+                    &images_dir,
+                    &mut epub_gen,
+                );
+                comment_pages.push((page_title, page_html));
+                segment_utils::inject_segment_links(&b.raw_xhtml, &comment_file, &b.seg_counts)
+            };
+            if let Some(r) = reporter.as_deref_mut() {
+                r.inc_comment_saved();
+            }
+            body
         };
-        epub_gen.add_chapter_named(
-            format!("chapter_{:05}.xhtml", 1 + idx),
-            &b.title,
-            &chapter_out,
-        );
+        #[cfg(not(feature = "official-api"))]
+        let chapter_out = clean_epub_body(&b.raw_xhtml);
+        epub_gen.add_chapter_named(chapter_file, &b.title, &chapter_out);
     }
 
     // 追加段评页
@@ -1224,4 +1219,123 @@ fn build_inline_toc_html(toc_entries: &[(String, String)], volumes: &[String]) -
     }
     out.push_str("</nav>");
     out
+}
+
+#[cfg(all(test, feature = "official-api"))]
+mod tests {
+    use super::*;
+    use crate::base_system::context::Config;
+    use serde_json::json;
+    use std::io::Read;
+
+    #[test]
+    fn epub_segment_comment_options_work_independently() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut config: Config = serde_yaml::from_str("enable_segment_comments: true\n")?;
+        assert!(!config.segment_comments_popup && !config.segment_comments_sort_by_likes);
+        config.save_path = dir.path().to_string_lossy().into_owned();
+        config.novel_format = "epub".into();
+        let mut manager = BookManager::new(config, "482", "Segment comments test")?;
+        manager.book_id = "482".into();
+        manager.book_name = "Segment comments test".into();
+
+        let media_url = "https://example.test/comment.png";
+        let filename = format!("{}.png", sha1_hex(media_url));
+        let images_dir = manager.book_folder().join("images");
+        fs::create_dir_all(&images_dir)?;
+        image::RgbImage::new(1, 1).save(images_dir.join(&filename))?;
+        let review = |text, likes, timestamp: Option<i64>| {
+            json!({
+                "text": text, "digg_count": likes, "created_ts": timestamp, "reply_count": 0,
+                "images": [{"url": media_url}], "position": {},
+                "user": { "name": "A & B\u{1f}", "avatar": media_url, "titles": [] }
+            })
+        };
+        let cache = json!({
+            "chapter_id": "101", "book_id": "482", "item_version": "1", "top_n": 3,
+            "paras": {
+                "0": { "count": 10, "detail": {
+                    "meta": { "has_more": false },
+                    "reviews": [review("fewer likes", 5, Some(1_704_038_400_000)),
+                                review("first tied comment", 90, None),
+                                review("second tied comment", 90, None)]
+                }},
+                "1": { "count": 0, "detail": {
+                    "meta": { "has_more": false, "total": 7 },
+                    "reviews": [review("next paragraph comment", 1, None)]
+                }},
+                "2": { "count": 8, "detail": {
+                    "meta": { "has_more": false }, "reviews": [review("  ", 1, None)]
+                }}
+            }
+        });
+        let cache_dir = manager.book_folder().join("segment_comments");
+        fs::create_dir_all(&cache_dir)?;
+        fs::write(cache_dir.join("101.json"), serde_json::to_vec(&cache)?)?;
+        let chapters = [json!({
+            "id": "101", "title": "Chapter",
+            "content": "<h2>Heading</h2><p class='picture'>Image</p><p>First.</p><p>Second.</p><p>Third.</p>"
+        })];
+
+        for (popup, sort) in [(false, false), (false, true), (true, false), (true, true)] {
+            manager.config.segment_comments_popup = popup;
+            manager.config.segment_comments_sort_by_likes = sort;
+            let file = dir.path().join(format!("comments-{popup}-{sort}.epub"));
+            finalize_epub(&manager, &chapters, &file, None, None)?;
+
+            let mut epub = zip::ZipArchive::new(fs::File::open(file)?)?;
+            let mut chapter = String::new();
+            epub.by_name("OEBPS/chapter_00001.xhtml")?
+                .read_to_string(&mut chapter)?;
+
+            let comments = if popup {
+                assert!(chapter.contains("First. <a epub:type=\"noteref\""));
+                assert!(chapter.contains("href=\"chapter_00001.xhtml#seg-footnote-0\""));
+                assert!(chapter.contains("id=\"seg-footnote-0\""));
+                assert!(chapter.contains("id=\"seg-footnote-1\""));
+                assert!(chapter.contains("aria-label=\"7 条段评"));
+                assert!(!chapter.contains("seg-footnote-2"));
+                assert_eq!(chapter.matches("epub:type=\"noteref\"").count(), 2);
+                assert_eq!(chapter.matches("epub:type=\"footnote\"").count(), 2);
+                assert!(
+                    !epub
+                        .file_names()
+                        .any(|name| name.ends_with("aux_00002.xhtml"))
+                );
+                assert!(chapter.contains("2024-01-01"));
+                chapter
+            } else {
+                assert!(chapter.contains("href=\"aux_00002.xhtml#para-0\""));
+                assert!(!chapter.contains("epub:type=\"noteref\""));
+                let mut page = String::new();
+                epub.by_name("OEBPS/aux_00002.xhtml")?
+                    .read_to_string(&mut page)?;
+                assert!(page.contains("href=\"chapter_00001.xhtml#p-0\""));
+                page
+            };
+            let low = comments.find("fewer likes").unwrap();
+            let first_high = comments.find("first tied comment").unwrap();
+            let second_high = comments.find("second tied comment").unwrap();
+            assert!(first_high < second_high);
+            assert!(if sort {
+                second_high < low
+            } else {
+                low < first_high
+            });
+            assert!(comments.contains("A &amp; B"));
+            assert!(!comments.contains('\u{1f}'));
+            assert!(comments.contains(&format!(
+                "<img class=\"avatar\" alt=\"\" src=\"images/{filename}\""
+            )));
+            assert!(comments.contains(&format!("<img alt=\"\" src=\"images/{filename}\"")));
+            let image_entry = format!("OEBPS/images/{filename}");
+            assert_eq!(
+                epub.file_names()
+                    .filter(|name| *name == image_entry)
+                    .count(),
+                1
+            );
+        }
+        Ok(())
+    }
 }

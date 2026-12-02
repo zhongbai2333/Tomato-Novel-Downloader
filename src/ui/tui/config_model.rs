@@ -25,6 +25,8 @@ pub(in crate::ui) enum ConfigField {
     OldCli,
     FirstLineIndentEm,
     EnableSegmentComments,
+    SegmentCommentsPopup,
+    SegmentCommentsSortByLikes,
     UseOfficialApi,
     ApiEndpoints,
     MaxWorkers,
@@ -277,6 +279,14 @@ pub(in crate::ui) fn build_config_categories() -> Vec<ConfigCategory> {
                     field: ConfigField::EnableSegmentComments,
                 },
                 ConfigEntry {
+                    title: "段评弹窗",
+                    field: ConfigField::SegmentCommentsPopup,
+                },
+                ConfigEntry {
+                    title: "高赞评论优先",
+                    field: ConfigField::SegmentCommentsSortByLikes,
+                },
+                ConfigEntry {
                     title: "每段评论数上限",
                     field: ConfigField::SegmentCommentsTopN,
                 },
@@ -402,6 +412,10 @@ pub(in crate::ui) fn current_cfg_value(app: &App, field: ConfigField) -> String 
         }
         ConfigField::OldCli => app.config.old_cli.to_string(),
         ConfigField::EnableSegmentComments => app.config.enable_segment_comments.to_string(),
+        ConfigField::SegmentCommentsPopup => app.config.segment_comments_popup.to_string(),
+        ConfigField::SegmentCommentsSortByLikes => {
+            app.config.segment_comments_sort_by_likes.to_string()
+        }
         ConfigField::UseOfficialApi => app.config.use_official_api.to_string(),
         ConfigField::ApiEndpoints => app.config.api_endpoints.join(","),
         ConfigField::MaxWorkers => app.config.max_workers.to_string(),
@@ -447,6 +461,8 @@ pub(in crate::ui) fn cfg_field_is_bool(field: ConfigField) -> bool {
             | ConfigField::AllowOverwriteFiles
             | ConfigField::OldCli
             | ConfigField::EnableSegmentComments
+            | ConfigField::SegmentCommentsPopup
+            | ConfigField::SegmentCommentsSortByLikes
             | ConfigField::UseOfficialApi
             | ConfigField::EnableAudiobook
             | ConfigField::DownloadCommentImages
@@ -465,6 +481,8 @@ fn cfg_field_current_bool(app: &App, field: ConfigField) -> Option<bool> {
         ConfigField::AllowOverwriteFiles => app.config.allow_overwrite_files,
         ConfigField::OldCli => app.config.old_cli,
         ConfigField::EnableSegmentComments => app.config.enable_segment_comments,
+        ConfigField::SegmentCommentsPopup => app.config.segment_comments_popup,
+        ConfigField::SegmentCommentsSortByLikes => app.config.segment_comments_sort_by_likes,
         ConfigField::UseOfficialApi => app.config.use_official_api,
         ConfigField::EnableAudiobook => app.config.enable_audiobook,
         ConfigField::DownloadCommentImages => app.config.download_comment_images,
@@ -609,6 +627,14 @@ pub(in crate::ui) fn apply_cfg_edit(app: &mut App, cat_idx: usize, entry_idx: us
                 return Ok(());
             }
             app.config.enable_segment_comments = val;
+        }
+        ConfigField::SegmentCommentsPopup => {
+            app.config.segment_comments_popup =
+                parse_bool(raw).ok_or_else(|| anyhow!("请输入 true/false"))?;
+        }
+        ConfigField::SegmentCommentsSortByLikes => {
+            app.config.segment_comments_sort_by_likes =
+                parse_bool(raw).ok_or_else(|| anyhow!("请输入 true/false"))?;
         }
         ConfigField::UseOfficialApi => {
             let val = parse_bool(raw).ok_or_else(|| anyhow!("请输入 true/false"))?;
