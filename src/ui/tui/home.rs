@@ -3,11 +3,10 @@
 use super::*;
 
 use std::io::Write;
-use std::path::Path;
 
 use ratatui::widgets::{Scrollbar, ScrollbarOrientation, ScrollbarState};
 
-use crate::base_system::config::{ConfigSpec, write_with_comments};
+use crate::base_system::config::save_session_config;
 
 pub(super) fn handle_event_home(app: &mut App, event: Event) -> Result<()> {
     match event {
@@ -301,8 +300,7 @@ pub(super) fn process_input(app: &mut App) -> Result<()> {
 
     if text.eq_ignore_ascii_case("ooo") {
         app.config.old_cli = true;
-        let path = Path::new(<Config as ConfigSpec>::FILE_NAME);
-        if let Err(err) = write_with_comments(&app.config, path) {
+        if let Err(err) = save_session_config(&app.config, app.config_path.as_deref()) {
             app.status = format!("切换失败: {err}");
             return Ok(());
         }
@@ -312,6 +310,7 @@ pub(super) fn process_input(app: &mut App) -> Result<()> {
         let _ = out.flush();
 
         app.status = "已切换到旧版CLI(读屏友好)，请手动重启程序。".to_string();
+        app.switch_to_old_cli_requested = app.config_path.is_none();
         app.input.clear();
         app.should_quit = true;
         return Ok(());

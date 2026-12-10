@@ -7,7 +7,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
 
-use crate::base_system::config::{ConfigSpec, write_with_comments};
+use crate::base_system::config::save_session_config;
 use crate::base_system::context::{
     Config, output_format_choices, output_format_label, output_format_value_from_label,
 };
@@ -71,7 +71,7 @@ struct ConfigOption {
     ty: ConfigValueType,
 }
 
-pub(super) fn show_config_menu(config: &mut Config) -> Result<()> {
+pub(super) fn show_config_menu(config: &mut Config, config_path: Option<&Path>) -> Result<()> {
     // 参照 old_main.py 的 option_defs 顺序
     const OPTS: &[ConfigOption] = &[
         ConfigOption {
@@ -325,8 +325,7 @@ pub(super) fn show_config_menu(config: &mut Config) -> Result<()> {
         apply_config_edit(config, opt, &new_text)?;
 
         // 持久化到 config.yml
-        write_with_comments(config, Path::new(<Config as ConfigSpec>::FILE_NAME))
-            .map_err(|e| anyhow!(e.to_string()))?;
+        save_session_config(config, config_path).map_err(|e| anyhow!(e.to_string()))?;
         println!(
             "已更新 {} = {}",
             opt.name,

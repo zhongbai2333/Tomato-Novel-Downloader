@@ -17,13 +17,16 @@ mod windows_permissions;
 pub enum ConfigError {
     #[error("io error at {path}: {source}")]
     Io { path: PathBuf, source: io::Error },
-    #[error("invalid yaml at {path}: {source}")]
-    Parse {
-        path: PathBuf,
-        source: serde_yaml::Error,
-    },
+    #[error("invalid YAML at {path}{location}")]
+    Parse { path: PathBuf, location: String },
     #[error("validation error: {0}")]
     Validation(String),
+}
+
+impl ConfigError {
+    pub(super) fn has_io_kind(&self, kind: io::ErrorKind) -> bool {
+        matches!(self, Self::Io { source, .. } if source.kind() == kind)
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -37,58 +40,82 @@ pub trait ConfigSpec: Serialize + DeserializeOwned + Default {
     fn fields() -> &'static [FieldMeta];
 }
 
-pub fn load_or_create<T: ConfigSpec>(config_path: Option<&Path>) -> Result<T, ConfigError> {
-    load_or_create_with_base::<T>(config_path, None)
+pub enum ConfigLoad<T> {
+    Ready(T),
+    NeedsTrust(T, ConfigAccessWarning),
 }
 
-/// Load or create a config file, optionally using a base directory.
-///
-/// # Arguments
-/// * `config_path` - If provided, uses this exact path (base_dir is ignored)
-/// * `base_dir` - If provided and config_path is None, creates config in base_dir
-///
-/// # Path resolution
-/// - If config_path is Some: uses the exact path provided
-/// - If config_path is None and base_dir is Some: uses base_dir/FILE_NAME
-/// - If both are None: uses current directory/FILE_NAME
-pub fn load_or_create_with_base<T: ConfigSpec>(
-    config_path: Option<&Path>,
-    base_dir: Option<&Path>,
-) -> Result<T, ConfigError> {
-    let path = resolve_path::<T>(config_path, base_dir);
-    ensure_parent(&path)?;
+#[derive(Debug, Error)]
+pub enum ConfigAccessWarning {
+    #[error("config permissions do not match the private policy")]
+    NotPrivate,
+    #[error("could not verify private config permissions: {0}")]
+    Unverified(io::Error),
+}
 
-    if !path.exists() {
-        let default_config = T::default();
-        write_with_comments(&default_config, &path)?;
-        return Ok(default_config);
+pub fn load_or_create<T: ConfigSpec>(path: &Path) -> Result<ConfigLoad<T>, ConfigError> {
+    match read_config(path) {
+        Ok(loaded) => Ok(loaded),
+        Err(ConfigError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+            let config = T::default();
+            match create_config(&config, path) {
+                Ok(()) => Ok(ConfigLoad::Ready(config)),
+                Err(ConfigError::Io { source, .. })
+                    if source.kind() == io::ErrorKind::AlreadyExists =>
+                {
+                    read_config(path)
+                }
+                Err(err) => Err(err),
+            }
+        }
+        Err(err) => Err(err),
     }
+}
 
-    let raw = read_private_config(&path).map_err(|source| ConfigError::Io {
-        path: path.clone(),
+pub(super) fn read_config<T: ConfigSpec>(path: &Path) -> Result<ConfigLoad<T>, ConfigError> {
+    let (raw, access) = read_regular_config(path).map_err(|source| ConfigError::Io {
+        path: path.to_path_buf(),
         source,
     })?;
-
     let user_yaml: Value = serde_yaml::from_str(&raw).map_err(|source| ConfigError::Parse {
-        path: path.clone(),
-        source,
+        path: path.to_path_buf(),
+        location: source.location().map_or_else(String::new, |location| {
+            format!(" (line {}, column {})", location.line(), location.column())
+        }),
     })?;
-
     let mut merged = serde_yaml::to_value(T::default())
         .map_err(|err| ConfigError::Validation(err.to_string()))?;
     merge_values(&mut merged, user_yaml);
 
-    let config: T =
-        serde_yaml::from_value(merged).map_err(|err| ConfigError::Validation(err.to_string()))?;
-
-    if has_missing_fields::<T>(&path)? {
-        write_with_comments(&config, &path)?;
-    }
-
-    Ok(config)
+    // Serde diagnostics may include the rejected value, which can be an API token.
+    let config = serde_yaml::from_value(merged).map_err(|_| {
+        ConfigError::Validation(format!(
+            "unexpected configuration value type at {}",
+            path.display()
+        ))
+    })?;
+    Ok(match access {
+        Ok(true) => ConfigLoad::Ready(config),
+        Ok(false) => ConfigLoad::NeedsTrust(config, ConfigAccessWarning::NotPrivate),
+        Err(err) => ConfigLoad::NeedsTrust(config, ConfigAccessWarning::Unverified(err)),
+    })
 }
 
-pub fn write_with_comments<T: ConfigSpec>(config: &T, path: &Path) -> Result<(), ConfigError> {
+pub(super) fn create_config<T: ConfigSpec>(config: &T, path: &Path) -> Result<(), ConfigError> {
+    write_config(config, path, false)
+}
+
+pub fn save_session_config<T: ConfigSpec>(
+    config: &T,
+    path: Option<&Path>,
+) -> Result<(), ConfigError> {
+    if let Some(path) = path {
+        write_config(config, path, true)?;
+    }
+    Ok(())
+}
+
+fn write_config<T: ConfigSpec>(config: &T, path: &Path, replace: bool) -> Result<(), ConfigError> {
     ensure_parent(path)?;
     let yaml = generate_yaml_with_comments(config)?;
     let dir = path
@@ -106,7 +133,11 @@ pub fn write_with_comments<T: ConfigSpec>(config: &T, path: &Path) -> Result<(),
         restrict_config_permissions(tmp.as_file())?;
         tmp.write_all(yaml.as_bytes())?;
         tmp.as_file().sync_all()?;
-        tmp.persist(path).map_err(|err| err.error)?;
+        if replace {
+            tmp.persist(path).map_err(|err| err.error)?;
+        } else {
+            tmp.persist_noclobber(path).map_err(|err| err.error)?;
+        }
         Ok(())
     };
     write().map_err(|source| ConfigError::Io {
@@ -115,7 +146,7 @@ pub fn write_with_comments<T: ConfigSpec>(config: &T, path: &Path) -> Result<(),
     })
 }
 
-fn read_private_config(path: &Path) -> io::Result<String> {
+fn read_regular_config(path: &Path) -> io::Result<(String, io::Result<bool>)> {
     if !fs::symlink_metadata(path)?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -135,19 +166,29 @@ fn read_private_config(path: &Path) -> io::Result<String> {
         }
         options.open(path)?
     };
-    if !file.metadata()?.is_file() {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "configuration path must be a regular file",
         ));
     }
     #[cfg(windows)]
-    windows_permissions::restrict(&file)?;
-    #[cfg(not(windows))]
-    restrict_config_permissions(&file)?;
+    let access = {
+        windows_permissions::validate_regular(&metadata)?;
+        windows_permissions::is_private(&file)
+    };
+    #[cfg(unix)]
+    let access = {
+        use std::os::unix::fs::MetadataExt;
+        // geteuid takes no inputs and returns the identity used for file access.
+        Ok(metadata.mode() & 0o077 == 0 && metadata.uid() == unsafe { libc::geteuid() })
+    };
+    #[cfg(not(any(windows, unix)))]
+    let access = Ok(true);
     let mut raw = String::new();
     file.read_to_string(&mut raw)?;
-    Ok(raw)
+    Ok((raw, access))
 }
 
 #[cfg(not(windows))]
@@ -192,26 +233,6 @@ pub fn generate_yaml_with_comments<T: ConfigSpec>(config: &T) -> Result<String, 
     Ok(lines.join("\n"))
 }
 
-fn has_missing_fields<T: ConfigSpec>(path: &Path) -> Result<bool, ConfigError> {
-    let raw = fs::read_to_string(path).map_err(|source| ConfigError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    let user_yaml: Value = serde_yaml::from_str(&raw).map_err(|source| ConfigError::Parse {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    let Value::Mapping(map) = user_yaml else {
-        return Ok(true);
-    };
-    for field in T::fields() {
-        if !map.contains_key(Value::String(field.name.to_string())) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 fn merge_values(default: &mut Value, user: Value) {
     match (default, user) {
         (Value::Mapping(dest), Value::Mapping(src)) => {
@@ -232,16 +253,6 @@ fn merge_values(default: &mut Value, user: Value) {
         (dest, other) => {
             *dest = other;
         }
-    }
-}
-
-fn resolve_path<T: ConfigSpec>(path: Option<&Path>, base_dir: Option<&Path>) -> PathBuf {
-    if let Some(p) = path {
-        p.to_path_buf()
-    } else if let Some(base) = base_dir {
-        base.join(T::FILE_NAME)
-    } else {
-        PathBuf::from(T::FILE_NAME)
     }
 }
 

@@ -23,13 +23,12 @@ mod prewarm_state;
 mod third_party;
 mod ui;
 
-use base_system::config::{ConfigSpec, load_or_create, load_or_create_with_base};
+use base_system::config::ConfigSpec;
 use base_system::context::Config;
 use base_system::logging::redact_log_endpoints;
 use base_system::logging::{LogOptions, LogSystem};
-use tracing::info;
-#[cfg(feature = "official-api")]
-use tracing::warn;
+use base_system::startup_config::{ConfigSession, RecoveryChoice};
+use tracing::{error, info, warn};
 
 #[cfg(all(feature = "official-api", feature = "no-official-api"))]
 compile_error!(
@@ -77,6 +76,10 @@ struct Cli {
     #[arg(long)]
     data_dir: Option<String>,
 
+    /// 配置异常时，临时使用默认配置、临时信任原配置或保存默认配置
+    #[arg(long, value_enum)]
+    config_recovery: Option<RecoveryChoice>,
+
     /// 已禁用：为防止滥用，CLI 模式不再支持新建下载（保留参数仅用于输出友好报错）
     #[arg(long, hide = true)]
     download: Option<String>,
@@ -100,6 +103,16 @@ fn main() -> Result<()> {
 
     let data_dir = cli.data_dir.as_ref().map(std::path::Path::new);
     let _log = init_logging(cli.debug, data_dir)?;
+    // Record errors before the log guard flushes and archives the session.
+    run(cli).map_err(|err| {
+        let detail = redact_log_endpoints(&format!("{err:#}"));
+        error!(target: "startup", error = %detail, "程序因错误退出");
+        anyhow!(detail)
+    })
+}
+
+fn run(cli: Cli) -> Result<()> {
+    let data_dir = cli.data_dir.as_ref().map(std::path::Path::new);
 
     if cli.self_update {
         use base_system::self_update::SelfUpdateOutcome;
@@ -124,7 +137,10 @@ fn main() -> Result<()> {
 
     // 启动时强制热更新（仅当 SHA256 不同且 tag 相同）。
     // 例外：cargo run/开发态运行时跳过。
-    let _ = base_system::self_update::check_hotfix_and_apply(VERSION);
+    if let Err(err) = base_system::self_update::check_hotfix_and_apply(VERSION) {
+        let detail = redact_log_endpoints(&format!("{err:#}"));
+        warn!(target: "self_update", error = %detail, "启动时检查热更新失败，继续启动");
+    }
 
     prewarm_state::mark_prewarm_start();
     thread::spawn(|| {
@@ -166,7 +182,13 @@ fn main() -> Result<()> {
         prewarm_state::mark_prewarm_done();
     });
 
-    let mut config = load_config_from_data_dir(data_dir)?;
+    let Some(ConfigSession {
+        mut config,
+        path: config_path,
+    }) = ConfigSession::load(config_path_from_data_dir(data_dir), cli.config_recovery)?
+    else {
+        return Ok(());
+    };
 
     // Handle command-line download/update modes
     if cli.download.is_some() || cli.update.is_some() {
@@ -195,36 +217,19 @@ fn main() -> Result<()> {
         let cookie_secure = cli.cookie_secure
             || parse_bool_env("TOMATO_WEB_COOKIE_SECURE")
             || parse_bool_env("TOMATO_COOKIE_SECURE");
-        return ui::web::run(
-            &mut config,
-            password,
-            config_path_from_data_dir(data_dir),
-            cookie_secure,
-        );
+        return ui::web::run(&mut config, password, config_path, cookie_secure);
     }
 
-    loop {
-        if config.old_cli {
-            info!(target: "startup", "当前版本: v{}", VERSION);
-            return ui::noui::run(&mut config);
-        }
-
-        match ui::tui::run(config)? {
-            ui::tui::TuiExit::Quit => return Ok(()),
-            ui::tui::TuiExit::SwitchToOldCli => {
-                // 模拟“重启”：重新从磁盘加载配置，然后进入 noui
-                config = load_config_from_data_dir(data_dir)?;
-                config.old_cli = true;
-            }
-        }
+    if config.old_cli {
+        info!(target: "startup", "当前版本: v{}", VERSION);
+        return ui::noui::run(&mut config, config_path.as_deref());
     }
-}
 
-fn load_config_from_data_dir(data_dir: Option<&std::path::Path>) -> Result<Config> {
-    if let Some(dir) = data_dir {
-        load_or_create_with_base::<Config>(None, Some(dir)).map_err(|e| anyhow!(e.to_string()))
-    } else {
-        load_or_create::<Config>(None).map_err(|e| anyhow!(e.to_string()))
+    match ui::tui::run(config, config_path.clone())? {
+        ui::tui::TuiExit::Quit => Ok(()),
+        ui::tui::TuiExit::SwitchToOldCli(mut config) => {
+            ui::noui::run(&mut config, config_path.as_deref())
+        }
     }
 }
 
@@ -256,9 +261,22 @@ fn init_logging(debug: bool, base_dir: Option<&std::path::Path>) -> Result<LogSy
         console: false,
         broadcast_to_ui: true,
     };
-    if let Some(base_dir) = base_dir {
-        LogSystem::init_with_base(opts, Some(base_dir)).map_err(|e| anyhow!(e))
-    } else {
-        LogSystem::init(opts).map_err(|e| anyhow!(e))
-    }
+    let err = match LogSystem::init_with_base(opts, base_dir) {
+        Ok(log) => return Ok(log),
+        Err(err) => redact_log_endpoints(&err.to_string()),
+    };
+    let fallback = tempfile::Builder::new()
+        .prefix("tnd-startup-logs-")
+        .tempdir()
+        .map_err(|fallback_err| {
+            anyhow!("无法打开原日志目录（{err}），也无法创建临时日志目录（{fallback_err}）。")
+        })?;
+    let log = LogSystem::init_with_base(opts, Some(fallback.path())).map_err(|fallback_err| {
+        anyhow!("无法打开原日志目录（{err}）或临时日志目录（{fallback_err}）。")
+    })?;
+    let path = fallback.keep().join("logs");
+    let log_path = redact_log_endpoints(&path.display().to_string());
+    eprintln!("原日志目录无法写入，日志已改存到 {log_path}。\n{err}");
+    warn!(target: "logging", error = %err, path = %log_path, "已切换到临时日志目录");
+    Ok(log)
 }

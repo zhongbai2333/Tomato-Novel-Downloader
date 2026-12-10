@@ -336,7 +336,7 @@ mod self_update_tests {
 
     fn app() -> App {
         let (tx, rx) = mpsc::channel();
-        let mut app = App::new(Config::default(), tx, rx);
+        let mut app = App::new(Config::default(), None, tx, rx);
         app.view = View::About;
         app
     }

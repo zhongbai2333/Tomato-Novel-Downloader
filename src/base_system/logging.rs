@@ -35,6 +35,8 @@ pub enum LogError {
     AlreadyInitialized,
     #[error("subscriber init failed: {0}")]
     SubscriberInit(#[from] tracing_subscriber::util::TryInitError),
+    #[error("could not open log destination: {0}")]
+    FileAppender(#[from] rolling::InitError),
     #[error("io error: {0}")]
     Io(#[from] io::Error),
     #[error("zip error: {0}")]
@@ -224,10 +226,6 @@ pub struct LogSystem {
 }
 
 impl LogSystem {
-    pub fn init(options: LogOptions) -> Result<Self, LogError> {
-        Self::init_with_base(options, None)
-    }
-
     /// Initialize the logging system, optionally using a base directory.
     ///
     /// # Arguments
@@ -240,12 +238,14 @@ impl LogSystem {
             PathBuf::from("logs")
         };
         fs::create_dir_all(&logs_dir)?;
-        let _ = LOGS_DIR.set(logs_dir.clone());
         let latest_log = logs_dir.join("latest.log");
 
         archive_if_large(&latest_log, &logs_dir)?;
 
-        let file_appender = rolling::never(&logs_dir, "latest.log");
+        let file_appender = rolling::RollingFileAppender::builder()
+            .rotation(rolling::Rotation::NEVER)
+            .filename_prefix("latest.log")
+            .build(&logs_dir)?;
         let (file_writer, guard) = non_blocking::NonBlockingBuilder::default()
             .lossy(false)
             .finish(file_appender);
@@ -317,6 +317,7 @@ impl LogSystem {
                 }
             })?;
 
+        let _ = LOGS_DIR.set(logs_dir.clone());
         info!(
             target: "logging",
             version = env!("CARGO_PKG_VERSION"),

@@ -21,7 +21,7 @@ use state::{AppState, AuthState, ConfigView, JobStore, LibraryScanStore};
 pub fn run(
     config: &mut Config,
     password: Option<String>,
-    config_path: PathBuf,
+    config_path: Option<PathBuf>,
     cookie_secure: bool,
 ) -> Result<()> {
     let bind_raw = std::env::var("TOMATO_WEB_ADDR").unwrap_or_else(|_| DEFAULT_BIND.to_string());
@@ -132,7 +132,7 @@ async fn run_async(
     bind_addrs: Vec<SocketAddr>,
     view: ConfigView,
     config: Config,
-    config_path: PathBuf,
+    config_path: Option<PathBuf>,
     library_root: PathBuf,
     auth: Option<AuthState>,
     base_path: WebBasePath,
@@ -148,7 +148,7 @@ async fn run_async(
         base_path,
         config_view: Arc::new(view),
         config: Arc::new(std::sync::Mutex::new(config)),
-        config_path: Arc::new(config_path),
+        config_path: config_path.map(Arc::new),
         library_root: Arc::new(library_root),
         jobs: Arc::new(JobStore::default()),
         self_update: Arc::new(state::SelfUpdateStore::default()),

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use serde_yaml;
 use tracing::info;
 
-use crate::base_system::config::{generate_yaml_with_comments, write_with_comments};
+use crate::base_system::config::{generate_yaml_with_comments, save_session_config};
 use crate::base_system::context::Config;
 use crate::ui::web::request_policy::ClientAddress;
 use crate::ui::web::state::AppState;
@@ -149,12 +149,12 @@ pub(crate) async fn set_config(
         (old, g.clone())
     };
 
-    let path = state.config_path.as_path();
-    if let Err(e) = write_with_comments(&new_cfg, path) {
+    let path = state.config_path.as_ref().map(|path| path.as_path());
+    if let Err(e) = save_session_config(&new_cfg, path) {
         // revert memory changes if persistence fails
         let mut g = state.config.lock().unwrap_or_else(|e| e.into_inner());
         *g = old_cfg;
-        tracing::error!(target: "web_config", path = %path.display(), err = %e, "failed to persist config.yml");
+        tracing::error!(target: "web_config", err = %e, "failed to persist config.yml");
         return Err(StatusCode::INTERNAL_SERVER_ERROR);
     }
 
@@ -170,8 +170,9 @@ pub(crate) struct WebConfigRawView {
 pub(crate) async fn get_config_raw(
     State(state): State<AppState>,
 ) -> Result<Json<WebConfigRawView>, StatusCode> {
-    let path = state.config_path.as_path();
-    if let Ok(raw) = fs::read_to_string(path) {
+    if let Some(path) = &state.config_path
+        && let Ok(raw) = fs::read_to_string(path.as_path())
+    {
         return Ok(Json(WebConfigRawView {
             yaml: raw,
             generated: false,
@@ -212,11 +213,11 @@ pub(crate) async fn set_config_raw(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    let path = state.config_path.as_path();
-    if let Err(e) = write_with_comments(&cfg, path) {
+    let path = state.config_path.as_ref().map(|path| path.as_path());
+    if let Err(e) = save_session_config(&cfg, path) {
         let mut g = state.config.lock().unwrap_or_else(|e| e.into_inner());
         *g = old_cfg;
-        tracing::error!(target: "web_config", path = %path.display(), err = %e, "failed to persist config.yml");
+        tracing::error!(target: "web_config", err = %e, "failed to persist config.yml");
         return Err(StatusCode::INTERNAL_SERVER_ERROR);
     }
 
@@ -247,11 +248,11 @@ pub(crate) async fn set_config_full(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    let path = state.config_path.as_path();
-    if let Err(e) = write_with_comments(&cfg, path) {
+    let path = state.config_path.as_ref().map(|path| path.as_path());
+    if let Err(e) = save_session_config(&cfg, path) {
         let mut g = state.config.lock().unwrap_or_else(|e| e.into_inner());
         *g = old_cfg;
-        tracing::error!(target: "web_config", path = %path.display(), err = %e, "failed to persist config.yml");
+        tracing::error!(target: "web_config", err = %e, "failed to persist config.yml");
         return Err(StatusCode::INTERNAL_SERVER_ERROR);
     }
 

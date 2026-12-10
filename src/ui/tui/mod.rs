@@ -209,6 +209,7 @@ pub(super) struct App {
     results: Vec<SearchItem>,
     list_state: ListState,
     config: Config,
+    config_path: Option<PathBuf>,
     should_quit: bool,
     switch_to_old_cli_requested: bool,
     view: View,
@@ -341,7 +342,12 @@ struct PreviewModalLayout {
 }
 
 impl App {
-    fn new(config: Config, worker_tx: Sender<WorkerMsg>, worker_rx: Receiver<WorkerMsg>) -> Self {
+    fn new(
+        config: Config,
+        config_path: Option<PathBuf>,
+        worker_tx: Sender<WorkerMsg>,
+        worker_rx: Receiver<WorkerMsg>,
+    ) -> Self {
         let mut menu_state = ListState::default();
         menu_state.select(Some(0));
 
@@ -375,15 +381,21 @@ impl App {
         // Default to "Cancel" to reduce accidental enable.
         segment_comments_confirm_state.select(Some(1));
 
+        let status = if config_path.is_none() {
+            "正在使用临时配置，本次修改在退出后不保留"
+        } else {
+            "输入书名/ID/链接，Enter 确认，Tab 切换焦点，q 退出"
+        };
         Self {
             input: String::new(),
             focus: Focus::Input,
-            status: "输入书名/ID/链接，Enter 确认，Tab 切换焦点，q 退出".to_string(),
+            status: status.to_string(),
             messages: Vec::new(),
             logs: Vec::new(),
             results: Vec::new(),
             list_state: ListState::default(),
             config,
+            config_path,
             should_quit: false,
             switch_to_old_cli_requested: false,
             view: View::Home,
@@ -516,13 +528,12 @@ impl App {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TuiExit {
     Quit,
-    SwitchToOldCli,
+    SwitchToOldCli(Box<Config>),
 }
 
-pub fn run(config: Config) -> Result<TuiExit> {
+pub fn run(config: Config, config_path: Option<PathBuf>) -> Result<TuiExit> {
     let (worker_tx, worker_rx) = mpsc::channel();
     enable_raw_mode().context("enable raw mode")?;
     let mut stdout = std::io::stdout();
@@ -533,7 +544,7 @@ pub fn run(config: Config) -> Result<TuiExit> {
     let mut terminal = Terminal::new(backend).context("init terminal")?;
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run_loop(&mut terminal, config, worker_tx, worker_rx)
+        run_loop(&mut terminal, config, config_path, worker_tx, worker_rx)
     }));
 
     disable_raw_mode().ok();
@@ -552,10 +563,11 @@ pub fn run(config: Config) -> Result<TuiExit> {
 fn run_loop(
     terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
     config: Config,
+    config_path: Option<PathBuf>,
     worker_tx: Sender<WorkerMsg>,
     worker_rx: Receiver<WorkerMsg>,
 ) -> Result<TuiExit> {
-    let mut app = App::new(config, worker_tx, worker_rx);
+    let mut app = App::new(config, config_path, worker_tx, worker_rx);
 
     // 每次启动检查程序更新（异步，不阻塞 UI）。
     start_app_update_check(&mut app);
@@ -583,7 +595,7 @@ fn run_loop(
     }
 
     if app.switch_to_old_cli_requested {
-        Ok(TuiExit::SwitchToOldCli)
+        Ok(TuiExit::SwitchToOldCli(Box::new(app.config)))
     } else {
         Ok(TuiExit::Quit)
     }

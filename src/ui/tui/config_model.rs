@@ -2,14 +2,11 @@
 //!
 //! 将 `Config` 映射为可展示/可编辑的字段列表，并负责写回 `config.yml`。
 
-use std::path::Path;
-
 use anyhow::{Result, anyhow};
 
-use crate::base_system::config::{ConfigSpec, write_with_comments};
+use crate::base_system::config::save_session_config;
 use crate::base_system::context::{
-    Config, OUTPUT_FORMAT_BULK_TXT, OUTPUT_FORMAT_PDF, output_format_label,
-    output_format_value_from_label,
+    OUTPUT_FORMAT_BULK_TXT, OUTPUT_FORMAT_PDF, output_format_label, output_format_value_from_label,
 };
 
 use super::App;
@@ -803,11 +800,16 @@ pub(in crate::ui) fn apply_cfg_edit(app: &mut App, cat_idx: usize, entry_idx: us
         }
     }
 
-    let path = Path::new(Config::FILE_NAME);
-    write_with_comments(&app.config, path).map_err(|e| anyhow!(e.to_string()))?;
+    save_session_config(&app.config, app.config_path.as_deref())
+        .map_err(|e| anyhow!(e.to_string()))?;
+    let result = if app.config_path.is_none() {
+        "已应用（仅本次）"
+    } else {
+        "已保存"
+    };
     match note {
-        Some(extra) => app.status = format!("已保存: {}（{}）", entry_title, extra),
-        None => app.status = format!("已保存: {}", entry_title),
+        Some(extra) => app.status = format!("{result} {entry_title}（{extra}）"),
+        None => app.status = format!("{result} {entry_title}"),
     }
     Ok(())
 }

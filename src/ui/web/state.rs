@@ -29,7 +29,7 @@ pub(crate) struct AppState {
     pub(crate) base_path: WebBasePath,
     pub(crate) config_view: Arc<ConfigView>,
     pub(crate) config: Arc<Mutex<Config>>, // allow runtime updates via Web UI
-    pub(crate) config_path: Arc<PathBuf>,
+    pub(crate) config_path: Option<Arc<PathBuf>>,
     pub(crate) library_root: Arc<PathBuf>,
     pub(crate) jobs: Arc<JobStore>,
     pub(crate) self_update: Arc<SelfUpdateStore>,

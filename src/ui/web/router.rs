@@ -240,7 +240,7 @@ mod tests {
                 api_endpoints_len: config.api_endpoints.len(),
             }),
             config: Arc::new(Mutex::new(config)),
-            config_path: Arc::new(files.path().join("config.yml")),
+            config_path: Some(Arc::new(files.path().join("config.yml"))),
             library_root: Arc::new(files.path().to_path_buf()),
             jobs: Arc::new(JobStore::default()),
             self_update: Arc::new(SelfUpdateStore::default()),

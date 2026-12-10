@@ -3,6 +3,7 @@
 //! 使用标准输入输出进行交互，并在进入前尽量恢复终端模式。
 
 use std::io::{self, BufRead, Write};
+use std::path::Path;
 
 use anyhow::Result;
 
@@ -19,10 +20,6 @@ mod download;
 mod history;
 mod update;
 
-fn show_config_menu(config: &mut Config) -> Result<()> {
-    config::show_config_menu(config)
-}
-
 pub(crate) fn download_book(book_id: &str, config: &Config) -> Result<()> {
     download::download_book(book_id, config)
 }
@@ -35,7 +32,7 @@ pub(crate) fn update_existing_book_non_interactive(
     download::update_existing_book_non_interactive(book_id, config, retry_failed)
 }
 
-pub fn run(config: &mut Config) -> Result<()> {
+pub fn run(config: &mut Config, config_path: Option<&Path>) -> Result<()> {
     // In case the previous run exited while in TUI raw mode (e.g., Ctrl+C),
     // best-effort restore the console so stdin line input works in PowerShell.
     let _ = disable_raw_mode();
@@ -87,7 +84,7 @@ Fork From: https://github.com/Dlmily/Tomato-Novel-Downloader-Lite \n\
             break;
         }
         if text.eq_ignore_ascii_case("s") {
-            show_config_menu(config)?;
+            config::show_config_menu(config, config_path)?;
             continue;
         }
         if text.eq_ignore_ascii_case("h") {
