@@ -31,8 +31,12 @@ jobs:
   build-linux:
     name: 构建 Linux AMD64 可执行文件
     needs: fetch_and_clean
-    runs-on: ubuntu-latest
+    # ubuntu-26.04 runners can build native dependencies for amd64v3 (#497).
+    runs-on: ubuntu-24.04
     env:
+      RUSTFLAGS: -C target-cpu=x86-64
+      CFLAGS: -march=x86-64 -mtune=generic
+      CXXFLAGS: -march=x86-64 -mtune=generic
       BUILD_TAG: ${{ needs.fetch_and_clean.outputs.tag }}
     steps:
       - name: Checkout 代码 (按最新 Tag)
@@ -74,6 +78,11 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Install QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-user
+
       - name: Cache cargo artifacts
         uses: actions/cache@v4
         with:
@@ -82,9 +91,9 @@ jobs:
             ~/.cargo/git
             target
             Tomato-Novel-Official-API/target
-          key: ${{ runner.os }}-cargo-${{ steps.cargo-lock-hash.outputs.hash }}
+          key: tnd-ubuntu-24.04-x86_64-linux-gnu-v1-${{ steps.cargo-lock-hash.outputs.hash }}
           restore-keys: |
-            ${{ runner.os }}-cargo-
+            tnd-ubuntu-24.04-x86_64-linux-gnu-v1-
 
       - name: Build release binary
         run: cargo build --release
@@ -97,6 +106,19 @@ jobs:
           out="TomatoNovelDownloader-Linux_amd64-${BUILD_TAG}"
           cp target/release/tomato-novel-downloader "dist/${out}"
 
+      # The release tag may predate the smoke test.
+      - name: Checkout compatibility test from workflow revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: ci-checks
+          sparse-checkout: scripts/check-linux-tls.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Test TLS on an x86-64 CPU without AVX
+        run: python3 ci-checks/scripts/check-linux-tls.py qemu-x86_64 -cpu Nehalem dist/TomatoNovelDownloader-Linux*
+
       - name: Upload Linux Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -106,8 +128,12 @@ jobs:
   build-linux-musl:
     name: 构建 Linux musl AMD64 可执行文件
     needs: fetch_and_clean
-    runs-on: ubuntu-latest
+    # ubuntu-26.04 runners can build native dependencies for amd64v3 (#497).
+    runs-on: ubuntu-24.04
     env:
+      RUSTFLAGS: -C target-cpu=x86-64
+      CFLAGS: -march=x86-64 -mtune=generic
+      CXXFLAGS: -march=x86-64 -mtune=generic
       BUILD_TAG: ${{ needs.fetch_and_clean.outputs.tag }}
     steps:
       - name: Checkout 代码 (按最新 Tag)
@@ -151,12 +177,12 @@ jobs:
         with:
           targets: x86_64-unknown-linux-musl
 
-      - name: Install musl tools
+      - name: Install musl tools and QEMU
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y musl-tools
+          sudo apt-get install -y musl-tools qemu-user
 
       - name: Cache cargo artifacts
         uses: actions/cache@v4
@@ -166,9 +192,9 @@ jobs:
             ~/.cargo/git
             target
             Tomato-Novel-Official-API/target
-          key: ${{ runner.os }}-cargo-${{ steps.cargo-lock-hash.outputs.hash }}-musl
+          key: tnd-ubuntu-24.04-x86_64-linux-musl-v1-${{ steps.cargo-lock-hash.outputs.hash }}
           restore-keys: |
-            ${{ runner.os }}-cargo-
+            tnd-ubuntu-24.04-x86_64-linux-musl-v1-
 
       - name: Build release binary (musl)
         run: cargo build --release --target x86_64-unknown-linux-musl --no-default-features --features official-api,tts-native,clipboard
@@ -180,6 +206,19 @@ jobs:
           mkdir -p dist
           out="TomatoNovelDownloader-Linux_musl_amd64-${BUILD_TAG}"
           cp target/x86_64-unknown-linux-musl/release/tomato-novel-downloader "dist/${out}"
+
+      # The release tag may predate the smoke test.
+      - name: Checkout compatibility test from workflow revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: ci-checks
+          sparse-checkout: scripts/check-linux-tls.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Test TLS on an x86-64 CPU without AVX
+        run: python3 ci-checks/scripts/check-linux-tls.py qemu-x86_64 -cpu Nehalem dist/TomatoNovelDownloader-Linux*
 
       - name: Upload Linux musl Artifact
         uses: actions/upload-artifact@v4

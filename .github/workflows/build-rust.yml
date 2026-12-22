@@ -9,6 +9,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/build-rust.yml"
+      - "scripts/check-linux-tls.py"
   workflow_dispatch:
 
 env:
@@ -17,7 +18,12 @@ env:
 jobs:
   build-linux:
     name: Build (linux-amd64)
-    runs-on: ubuntu-latest
+    # ubuntu-26.04 runners can build native dependencies for amd64v3 (#497).
+    runs-on: ubuntu-24.04
+    env:
+      RUSTFLAGS: -C target-cpu=x86-64
+      CFLAGS: -march=x86-64 -mtune=generic
+      CXXFLAGS: -march=x86-64 -mtune=generic
     steps:
       - name: Checkout A Repository
         uses: actions/checkout@v4
@@ -56,6 +62,11 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Install QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-user
+
       - name: Cache cargo artifacts
         uses: actions/cache@v4
         with:
@@ -64,9 +75,9 @@ jobs:
             ~/.cargo/git
             target
             Tomato-Novel-Official-API/target
-          key: ${{ runner.os }}-cargo-${{ steps.cargo-lock-hash.outputs.hash }}
+          key: tnd-ubuntu-24.04-x86_64-linux-gnu-v1-${{ steps.cargo-lock-hash.outputs.hash }}
           restore-keys: |
-            ${{ runner.os }}-cargo-
+            tnd-ubuntu-24.04-x86_64-linux-gnu-v1-
 
       - name: Build release binary
         run: cargo build --release
@@ -79,6 +90,9 @@ jobs:
           out="TomatoNovelDownloader-Linux_amd64-${GITHUB_REF_NAME//\//-}"
           cp target/release/tomato-novel-downloader "dist/${out}"
 
+      - name: Test TLS on an x86-64 CPU without AVX
+        run: python3 scripts/check-linux-tls.py qemu-x86_64 -cpu Nehalem dist/TomatoNovelDownloader-Linux*
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -87,7 +101,12 @@ jobs:
 
   build-linux-musl:
     name: Build (linux-musl-amd64)
-    runs-on: ubuntu-latest
+    # ubuntu-26.04 runners can build native dependencies for amd64v3 (#497).
+    runs-on: ubuntu-24.04
+    env:
+      RUSTFLAGS: -C target-cpu=x86-64
+      CFLAGS: -march=x86-64 -mtune=generic
+      CXXFLAGS: -march=x86-64 -mtune=generic
     steps:
       - name: Checkout A Repository
         uses: actions/checkout@v4
@@ -128,12 +147,12 @@ jobs:
         with:
           targets: x86_64-unknown-linux-musl
 
-      - name: Install musl tools
+      - name: Install musl tools and QEMU
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y musl-tools
+          sudo apt-get install -y musl-tools qemu-user
 
       - name: Cache cargo artifacts
         uses: actions/cache@v4
@@ -143,9 +162,9 @@ jobs:
             ~/.cargo/git
             target
             Tomato-Novel-Official-API/target
-          key: ${{ runner.os }}-cargo-${{ steps.cargo-lock-hash.outputs.hash }}-musl
+          key: tnd-ubuntu-24.04-x86_64-linux-musl-v1-${{ steps.cargo-lock-hash.outputs.hash }}
           restore-keys: |
-            ${{ runner.os }}-cargo-
+            tnd-ubuntu-24.04-x86_64-linux-musl-v1-
 
       - name: Build release binary (musl)
         run: cargo build --release --target x86_64-unknown-linux-musl --no-default-features --features official-api,tts-native,clipboard
@@ -157,6 +176,9 @@ jobs:
           mkdir -p dist
           out="TomatoNovelDownloader-Linux_musl_amd64-${GITHUB_REF_NAME//\//-}"
           cp target/x86_64-unknown-linux-musl/release/tomato-novel-downloader "dist/${out}"
+
+      - name: Test TLS on an x86-64 CPU without AVX
+        run: python3 scripts/check-linux-tls.py qemu-x86_64 -cpu Nehalem dist/TomatoNovelDownloader-Linux*
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
